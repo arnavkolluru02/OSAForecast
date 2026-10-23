@@ -1,0 +1,146 @@
+"""Small fixed-capacity models; all tuning/calibration is kept off test people."""
+from pathlib import Path
+import json
+import platform
+
+import joblib
+import numpy as np
+import pandas as pd
+import sklearn
+from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import (average_precision_score, roc_auc_score, brier_score_loss,
+                             confusion_matrix)
+from threadpoolctl import threadpool_limits
+
+
+def probability(bundle, x):
+    raw = np.clip(bundle["classifier"].predict_proba(x)[:,1], 1e-6, 1-1e-6)
+    return bundle["calibrator"].predict_proba(np.log(raw/(1-raw)).reshape(-1,1))[:,1]
+
+
+def classification(y, p, threshold):
+    if not len(y):
+        return {"n":0}
+    tn,fp,fn,tp = confusion_matrix(y, p>=threshold, labels=[0,1]).ravel()
+    both = len(np.unique(y)) == 2
+    return {"n":int(len(y)), "prevalence":float(np.mean(y)),
+            "average_precision":float(average_precision_score(y,p)) if both else None,
+            "auroc":float(roc_auc_score(y,p)) if both else None,
+            "brier":float(brier_score_loss(y,p)), "threshold":float(threshold),
+            "sensitivity":float(tp/(tp+fn)) if tp+fn else None,
+            "precision":float(tp/(tp+fp)) if tp+fp else None,
+            "specificity":float(tn/(tn+fp)) if tn+fp else None,
+            "confusion_matrix_tn_fp_fn_tp":[int(v) for v in [tn,fp,fn,tp]]}
+
+
+def cluster_interval(df, score, repetitions=200):
+    # Resample people, never individual overlapping windows.
+    ids = df.subject_id.unique()
+    if len(ids)<3:
+        return {"interval":None, "reason":"fewer than 3 test participants"}
+    groups = {s:df[df.subject_id==s] for s in ids}
+    rng = np.random.default_rng(31)
+    values=[]
+    for _ in range(repetitions):
+        sample = pd.concat([groups[s] for s in rng.choice(ids,len(ids),replace=True)])
+        v = score(sample)
+        if v is not None and np.isfinite(v): values.append(v)
+    return {"interval":np.quantile(values,[.025,.975]).tolist() if values else None,
+            "valid_replicates":len(values), "unit":"participant", "exploratory":True}
+
+
+def evaluate(df, prevalence, threshold):
+    osa = df.dropna(subset=["osa_target"])
+    result = {"osa":classification(osa.osa_target,osa.osa_probability,threshold),
+              "osa_prevalence_baseline":classification(osa.osa_target,np.full(len(osa),prevalence),threshold),
+              "osa_event_free_at_cutoff":classification(
+                  osa.loc[osa.osa_active_at_cutoff==0,"osa_target"],
+                  osa.loc[osa.osa_active_at_cutoff==0,"osa_probability"],threshold)}
+    result["osa"]["ap_95pct_cluster_interval"] = cluster_interval(osa,lambda d:
+        average_precision_score(d.osa_target,d.osa_probability) if d.osa_target.nunique()==2 else None)
+    return result
+
+
+def train(frame, metadata, out):
+    out = Path(out)
+    if out.exists() and any(out.iterdir()):
+        raise ValueError("Output directory is not empty; choose a new run directory.")
+    for sid, g in frame.groupby("subject_id"):
+        if g.split.nunique()!=1:
+            raise ValueError(f"Participant leakage for {sid}.")
+    parts={s:frame[frame.split==s].copy() for s in ["train","validation","test"]}
+    for s,d in parts.items():
+        if d.subject_id.nunique()<2:
+            raise ValueError(f"Need at least two usable participants in {s}; more are needed for credible research.")
+        if s!="test" and d.osa_target.dropna().nunique()!=2:
+            raise ValueError(f"{s} needs both apnea-onset classes; do not manufacture labels.")
+        if s=="test" and not d.osa_target.notna().any():
+            raise ValueError("Test participants need observed OSA targets.")
+    names=[c for c in frame if c.startswith(("eeg_","ecg_"))]
+    variants={"combined":names, "ecg_only":[n for n in names if n.startswith("ecg_")],
+              "without_changes":[n for n in names if not n.endswith("_change")]}
+    out.mkdir(parents=True,exist_ok=True)
+    report={"status":"SYNTHETIC SOFTWARE CHECK ONLY" if metadata["synthetic"] else "HELD-OUT RESEARCH EVALUATION",
+            "timing":metadata["timing"], "splits":{s:sorted(d.subject_id.unique().tolist()) for s,d in parts.items()},
+            "notes":["No real-data accuracy claim from synthetic results.",
+                     "Window metrics; not event-level sensitivity or false alarms/hour.",
+                     "Probability calibration and threshold use validation participants only.",
+                     "Onset risk includes recurrent events and windows with ongoing apnea.",
+                     "Fixed capacity; no exhaustive optimization or test-set model selection."],
+            "versions":{"python":platform.python_version(),"sklearn":sklearn.__version__,"numpy":np.__version__},
+            "variants":{}}
+    params=dict(max_iter=80,max_leaf_nodes=7,learning_rate=.05,l2_regularization=2,
+                min_samples_leaf=10,early_stopping=False,random_state=31)
+    predictions={}
+    with threadpool_limits(limits=2):
+        for name,cols in variants.items():
+            tr,va,te=parts["train"],parts["validation"],parts["test"]
+            ct,cv=tr.dropna(subset=["osa_target"]),va.dropna(subset=["osa_target"])
+            classifier=HistGradientBoostingClassifier(**params).fit(ct[cols],ct.osa_target.astype(int))
+            raw=np.clip(classifier.predict_proba(cv[cols])[:,1],1e-6,1-1e-6)
+            calibrator=LogisticRegression(C=1,max_iter=500).fit(np.log(raw/(1-raw)).reshape(-1,1),cv.osa_target.astype(int))
+            bundle={"schema_version":1,"features":cols,"classifier":classifier,
+                    "calibrator":calibrator,"timing":metadata["timing"],"synthetic":metadata["synthetic"],
+                    "sklearn_version":sklearn.__version__,"variant":name}
+            p=probability(bundle,cv[cols])
+            # Highest threshold giving >=80% sensitivity on validation windows.
+            candidates=np.unique(np.r_[0,p])
+            positive=p[cv.osa_target.to_numpy()==1]
+            threshold=float(max(t for t in candidates if np.mean(positive>=t)>=.8))
+            bundle["threshold"]=threshold
+            pred=te.copy()
+            pred["osa_probability"]=probability(bundle,te[cols])
+            predictions[name]=pred
+            report["variants"][name]=evaluate(pred,float(ct.osa_target.mean()),threshold)
+            report["variants"][name]["feature_count"]=len(cols)
+            report["variants"][name]["validation_threshold_sensitivity_target"]=.8
+            joblib.dump(bundle,out/f"{name}.joblib")
+            pred.to_csv(out/f"{name}_test_predictions.csv",index=False)
+            print(f"Finished {name}: one small classifier",flush=True)
+    # Paired differences give the direction and uncertainty of EEG/change contribution.
+    report["paired_comparisons"]={}
+    for name in ["ecg_only","without_changes"]:
+        a=predictions["combined"].copy()
+        a["comparison_p"]=predictions[name].osa_probability
+        o=a.dropna(subset=["osa_target"])
+        ap=lambda d: float(average_precision_score(d.osa_target,d.osa_probability)-average_precision_score(d.osa_target,d.comparison_p)) if d.osa_target.nunique()==2 else None
+        report["paired_comparisons"][f"combined_minus_{name}"]={"ap_difference":ap(o),"ap_interval":cluster_interval(o,ap)}
+    (out/"report.json").write_text(json.dumps(report,indent=2,allow_nan=False))
+    (out/"provenance.json").write_text(json.dumps(metadata,indent=2,allow_nan=False))
+    return report
+
+
+def predict(frame,bundle):
+    if bundle.get("schema_version")!=1 or bundle.get("sklearn_version")!=sklearn.__version__:
+        raise ValueError("Unsupported artifact or sklearn version mismatch; use training environment.")
+    cols=bundle["features"]
+    with threadpool_limits(limits=2):
+        out=frame[["subject_id","record_id","cutoff_s"]].copy()
+        out["osa_probability"]=probability(bundle,frame[cols])
+        out["osa_alert"]=out.osa_probability>=bundle["threshold"]
+    c=bundle["timing"]
+    out["osa_interval_start_s"]=out.cutoff_s+c["gap"]
+    out["osa_interval_end_s"]=out.cutoff_s+c["gap"]+c["horizon"]
+    out["synthetic_model"]=bundle["synthetic"]
+    return out

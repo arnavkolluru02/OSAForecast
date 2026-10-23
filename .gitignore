@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.env
+private_data/
+forecast_runs/
+*.edf
+*.dat
+*.rec

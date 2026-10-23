@@ -1,0 +1,21 @@
+{
+  "status": "synthetic software verification only; no real-data forecasting validation",
+  "question": "Can an AI model use subtle changes in EEG and ECG activity to predict an obstructive sleep apnea event before it begins?",
+  "unit_tests": 4,
+  "synthetic_training_windows": 468,
+  "synthetic_people": 12,
+  "classifiers": 3,
+  "unlabeled_inference_rows": 41,
+  "synthetic_to_real_guard": "passed",
+  "csv_import": "passed",
+  "versions": {
+    "python": "3.12.14",
+    "sklearn": "1.8.0",
+    "numpy": "2.3.5"
+  },
+  "commands": [
+    "python -m unittest discover -s tests -p test_forecast.py -v",
+    "python -m sleepforecast demo --out forecast_runs/osa_only",
+    "python -m sleepforecast predict --manifest <unlabeled synthetic manifest> --model <combined.joblib> --out <predictions.csv>"
+  ]
+}
