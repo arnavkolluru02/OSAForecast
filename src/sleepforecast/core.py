@@ -116,7 +116,11 @@ def eeg_summary(x, fs):
         use = (f >= a) & (f < b)
         powers.append(np.trapezoid(p[use], f[use]))
     total = max(sum(powers), 1e-30)
-    return {n: float(v/total) for n, v in zip(["delta", "theta", "alpha", "beta"], powers)}
+    out = {n: float(v/total) for n, v in zip(["delta", "theta", "alpha", "beta"], powers)}
+    # A small floor makes a near-zero delta denominator explicit and finite.
+    # The raw component powers remain available to test whether the ratio adds value.
+    out["alpha_delta_ratio"] = float(out["alpha"] / max(out["delta"], 1e-6))
+    return out
 
 
 def features(d, t, cfg):

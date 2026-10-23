@@ -18,7 +18,9 @@ py -3.11 -m venv .venv
 
 Or double-click **RUN_DEMO.bat**. The launcher sets up the environment and runs the same synthetic demo. Python 3.11 or 3.12 must already be installed.
 
-Open **forecast_runs/demo/models/report.json** for results and **combined_test_predictions.csv** for individual predictions. Demo results concern artificial signals only. To repeat the demo, use a new output folder with `--out forecast_runs/demo2`.
+Open **forecast_runs/demo/models/viewer.html** in your browser to inspect the EEG and ECG traces, candidate features, risk, and later annotated OSA onset for held-out examples. The first demo run creates the viewer; if you already ran an older demo, use a new output folder with `--out forecast_runs/demo2` and open its `models/viewer.html`. **report.json** contains aggregate window results, and **combined_test_predictions.csv** contains all individual test predictions. Demo results concern artificial signals only.
+
+The viewer shows up to 240 test predictions to stay portable. Orange event markers are retrospective labels, never input to the forecast. The feature panel lists measured inputs; it does not yet show SHAP explanations. The model now includes alpha/delta ratio and tests a fourth variant without that ratio to measure whether it adds value beyond alpha and delta separately.
 
 ## Your real recordings later
 

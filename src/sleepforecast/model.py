@@ -79,7 +79,8 @@ def train(frame, metadata, out):
             raise ValueError("Test participants need observed OSA targets.")
     names=[c for c in frame if c.startswith(("eeg_","ecg_"))]
     variants={"combined":names, "ecg_only":[n for n in names if n.startswith("ecg_")],
-              "without_changes":[n for n in names if not n.endswith("_change")]}
+              "without_changes":[n for n in names if not n.endswith("_change")],
+              "without_ad_ratio":[n for n in names if "alpha_delta_ratio" not in n]}
     out.mkdir(parents=True,exist_ok=True)
     report={"status":"SYNTHETIC SOFTWARE CHECK ONLY" if metadata["synthetic"] else "HELD-OUT RESEARCH EVALUATION",
             "timing":metadata["timing"], "splits":{s:sorted(d.subject_id.unique().tolist()) for s,d in parts.items()},
@@ -120,7 +121,7 @@ def train(frame, metadata, out):
             print(f"Finished {name}: one small classifier",flush=True)
     # Paired differences give the direction and uncertainty of EEG/change contribution.
     report["paired_comparisons"]={}
-    for name in ["ecg_only","without_changes"]:
+    for name in ["ecg_only","without_changes","without_ad_ratio"]:
         a=predictions["combined"].copy()
         a["comparison_p"]=predictions[name].osa_probability
         o=a.dropna(subset=["osa_target"])

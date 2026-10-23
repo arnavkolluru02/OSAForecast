@@ -82,7 +82,10 @@ def main():
         print("Extracting past-only features and separate future targets...",flush=True)
         frame,meta=build(path,cfg)
         report=train(frame,meta,out)
+        from .visual import create_viewer
+        create_viewer(frame, path, out)
         print(f"{report['status']}: {len(frame)} windows. Results: {out / 'report.json'}")
+        print(f"Open this visual report in a browser: {out / 'viewer.html'}")
     except (ValueError,KeyError,FileNotFoundError) as e:
         parser.error(str(e))
 
