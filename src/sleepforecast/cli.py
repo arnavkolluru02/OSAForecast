@@ -81,7 +81,7 @@ def main():
             out=a.out
         print("Extracting past-only features and separate future targets...",flush=True)
         frame,meta=build(path,cfg)
-        report=train(frame,meta,out)
+        report=train(frame,meta,out,manifest_path=path)
         from .visual import create_viewer
         create_viewer(frame, path, out)
         print(f"{report['status']}: {len(frame)} windows. Results: {out / 'report.json'}")

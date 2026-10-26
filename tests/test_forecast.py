@@ -8,6 +8,8 @@ import numpy as np
 import pandas as pd
 
 from sleepforecast.core import Timing, features, manifest, targets, eeg_summary
+from sleepforecast.alarms import event_scores
+from unittest.mock import patch
 
 
 class ForecastTests(unittest.TestCase):
@@ -48,6 +50,16 @@ class ForecastTests(unittest.TestCase):
         f=eeg_summary(np.sin(2*np.pi*10*t)+np.sin(2*np.pi*2*t),fs)
         self.assertAlmostEqual(f["alpha_delta_ratio"],f["alpha"]/max(f["delta"],1e-6))
         self.assertTrue(np.isfinite(f["alpha_delta_ratio"]))
+
+    def test_one_alert_matches_one_event_and_counts_false_warning(self):
+        pred=pd.DataFrame({"record_id":["r"]*3,"cutoff_s":[300,330,420],
+                           "osa_target":[1,1,0],"osa_probability":[.9,.8,.9]})
+        labels=pd.DataFrame({"start_s":[345.],"end_s":[365.],"kind":["osa"]})
+        with patch("sleepforecast.alarms.manifest",return_value={"records":[{"record_id":"r","signals":"unused"}]}), \
+             patch("sleepforecast.alarms.load_signals",return_value={"duration":600}), \
+             patch("sleepforecast.alarms.load_labels",return_value=(labels,[[0,600]])):
+            score=event_scores(pred,"unused",.7,{"gap":30,"horizon":30},cooldown_s=60)
+        self.assertEqual((score["events"],score["events_warned"],score["false_alerts"]),(1,1,1))
 
 
 if __name__=="__main__": unittest.main()

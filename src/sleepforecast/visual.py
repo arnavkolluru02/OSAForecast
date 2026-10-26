@@ -17,8 +17,15 @@ def create_viewer(frame, path, out):
     """Embed raw test signals so the entire recording can be browsed offline."""
     out = Path(out)
     pred = pd.read_csv(out / "combined_test_predictions.csv")
+    ecg = pd.read_csv(out / "ecg_only_test_predictions.csv")
+    keys = ["subject_id", "record_id", "cutoff_s"]
+    pred = pred.merge(ecg[keys + ["osa_probability"]].rename(columns={"osa_probability":"ecg_probability"}),
+                      on=keys, how="left", validate="one_to_one")
+    if pred.ecg_probability.isna().any():
+        raise ValueError("ECG-only predictions do not match combined predictions.")
     report = json.loads((out / "report.json").read_text())
     threshold = report["variants"]["combined"]["osa"]["threshold"]
+    ecg_threshold = report["variants"]["ecg_only"]["osa"]["threshold"]
     spec = manifest(path)
     files = {r["record_id"]: r for r in spec["records"]}
     recordings = []
@@ -34,6 +41,7 @@ def create_viewer(frame, path, out):
             features = {k: float(getattr(row, k)) for k in FEATURES}
             features.update({k + "_change": float(getattr(row, k + "_change")) for k in FEATURES})
             windows.append({"t": int(row.cutoff_s), "p": float(row.osa_probability),
+                            "ecg_p": float(row.ecg_probability),
                             "target": int(row.osa_target) if pd.notna(row.osa_target) else None,
                             "active": int(row.osa_active_at_cutoff) if pd.notna(row.osa_active_at_cutoff) else None,
                             "f": features})
@@ -46,7 +54,8 @@ def create_viewer(frame, path, out):
                            "events": [[float(e.start_s), float(e.end_s)] for e in osa.itertuples()],
                            "windows": windows})
     data = {"records": recordings, "record_count": int(pred.record_id.nunique()),
-            "threshold": threshold, "synthetic": bool(spec.get("synthetic")),
+            "threshold": threshold, "ecg_threshold": ecg_threshold,
+            "synthetic": bool(spec.get("synthetic")),
             "history": report["timing"]["history"], "gap": report["timing"]["gap"],
             "horizon": report["timing"]["horizon"]}
     payload = json.dumps(data, allow_nan=False).replace("<", "\\u003c")
@@ -62,14 +71,14 @@ input[type=range]{width:100%}canvas{width:100%;height:170px;display:block;backgr
 #overview{height:115px}.legend{display:flex;flex-wrap:wrap;gap:16px}.legend i{display:inline-block;width:13px;height:13px;margin-right:6px}
 small{color:#bacbe2}.row{display:flex;align-items:center;flex-wrap:wrap;gap:6px}.row label{margin-left:10px}
 </style><main><h1>OSA forecast: explore a recording</h1>
-<p>Move through EEG and ECG together. Blue markers are model warnings at the prediction time; orange markers are independently scored OSA onsets. The shaded purple interval is 30–60 seconds after the selected warning.</p>
+<p>Move through EEG and ECG together. Blue markers are combined-model warnings and green markers are ECG-only warnings at the prediction time; orange markers are independently scored OSA onsets. The shaded purple interval is 30–60 seconds after the selected warning.</p>
 <div id="status" class="note"></div><div class="card row"><label for="record">Patient recording</label><select id="record"></select>
 <button id="prev">← 30 seconds</button><button id="next">30 seconds →</button>
 <label for="zoom">Visible time</label><select id="zoom"><option value="15">15 seconds</option><option value="30">30 seconds</option><option value="90" selected>90 seconds</option><option value="300">5 minutes</option><option value="900">15 minutes</option></select>
 <button id="marker" aria-pressed="false">Add my marker</button><button id="export">Download my markers</button></div>
 <div class="card"><label for="scroll">Scroll through the recording</label><input id="scroll" type="range" min="0" max="1000" value="0"><div id="range"></div>
 <h2>Whole recording: click a warning or OSA onset to jump there</h2><canvas id="overview" aria-label="Full recording with warning and event markers"></canvas></div>
-<div class="legend"><span><i style="background:#63ccec"></i>Signal</span><span><i style="background:#58a6ff"></i>Model warning</span><span><i style="background:#f6bd60"></i>Scored OSA onset</span><span><i style="background:#9d89ef"></i>Future forecast interval</span><span><i style="background:#f07196"></i>Your review marker</span></div>
+<div class="legend"><span><i style="background:#63ccec"></i>Signal</span><span><i style="background:#58a6ff"></i>EEG + ECG warning</span><span><i style="background:#71d3a0"></i>ECG-only warning</span><span><i style="background:#f6bd60"></i>Scored OSA onset</span><span><i style="background:#9d89ef"></i>Future forecast interval</span><span><i style="background:#f07196"></i>Your review marker</span></div>
 <div class="card"><h2>EEG signal <small>(wheel or drag left/right to move)</small></h2><canvas id="eeg" aria-label="Scrollable EEG waveform"></canvas></div>
 <div class="card"><h2>ECG signal <small>(wheel or drag left/right to move)</small></h2><canvas id="ecg" aria-label="Scrollable ECG waveform"></canvas></div>
 <div class="card"><h2>Selected forecast</h2><div id="selection" class="grid"></div><p id="meaning"></p>
@@ -91,6 +100,7 @@ function drawMarks(ctx,w,h,l=left(),span=width){const r=rec(),x=t=>(t-l)/span*w;
 ctx.fillStyle='rgba(157,137,239,.19)';let s=r.windows[selected];if(s){let a=s.t+DATA.gap,b=a+DATA.horizon;ctx.fillRect(x(a),0,x(b)-x(a),h)}
 ctx.strokeStyle='#f6bd60';ctx.lineWidth=2;for(const [a] of r.events){if(a>=l&&a<=l+span){ctx.beginPath();ctx.moveTo(x(a),0);ctx.lineTo(x(a),h);ctx.stroke()}}
 ctx.strokeStyle='#58a6ff';for(let row of r.windows){if(row.p>=DATA.threshold&&row.t>=l&&row.t<=l+span){ctx.beginPath();ctx.moveTo(x(row.t),0);ctx.lineTo(x(row.t),h);ctx.stroke()}}
+ctx.strokeStyle='#71d3a0';for(let row of r.windows){if(row.ecg_p>=DATA.ecg_threshold&&row.t>=l&&row.t<=l+span){ctx.beginPath();ctx.moveTo(x(row.t)+3,0);ctx.lineTo(x(row.t)+3,h);ctx.stroke()}}
 ctx.strokeStyle='#f07196';for(let t of markers[r.id]){if(t>=l&&t<=l+span){ctx.beginPath();ctx.moveTo(x(t),0);ctx.lineTo(x(t),h);ctx.stroke()}}
 if(s){ctx.strokeStyle='white';ctx.setLineDash([6,4]);ctx.beginPath();ctx.moveTo(x(s.t),0);ctx.lineTo(x(s.t),h);ctx.stroke();ctx.setLineDash([])}}
 function label(ctx,w,h,l,span){ctx.fillStyle='#eaf1fc';ctx.font=`${Math.max(13,Math.round(h*.085))}px system-ui`;ctx.fillText(`${format(l,0)}s`,10,h-9);ctx.fillText(`${format(l+span,0)}s`,w-65,h-9)}
@@ -110,7 +120,7 @@ function draw(){let r=rec();width=Number(el('zoom').value);center=Math.max(width
 el('range').textContent=`Showing ${format(left(),0)}–${format(left()+width,0)} seconds of ${format(r.duration,0)} seconds. Drag the slider, wheel over a signal, or click the full recording.`;
 waveform('eeg','eeg');waveform('ecg','ecg');overview();trend();showSelection()}
 function showSelection(){let r=rec(),p=r.windows[selected];if(!p)return;el('forecast').value=selected;
-let items=[['Prediction time',`${p.t}s`],['OSA onset risk',`${format(p.p*100,1)}%`],['Model warning',p.p>=DATA.threshold?'Yes':'No'],['Forecast interval',`${p.t+DATA.gap}–${p.t+DATA.gap+DATA.horizon}s`],['Scored onset in interval',p.target?'Yes':'No']];
+let items=[['Prediction time',`${p.t}s`],['EEG + ECG risk',`${format(p.p*100,1)}%`],['ECG-only risk',`${format(p.ecg_p*100,1)}%`],['Combined warning',p.p>=DATA.threshold?'Yes':'No'],['ECG-only warning',p.ecg_p>=DATA.ecg_threshold?'Yes':'No'],['Forecast interval',`${p.t+DATA.gap}–${p.t+DATA.gap+DATA.horizon}s`],['Scored onset in interval',p.target?'Yes':'No']];
 el('selection').replaceChildren(...items.map(([name,value])=>{let d=document.createElement('div');d.className='metric';d.textContent=name;let b=document.createElement('b');b.textContent=value;d.append(b);return d}));
 el('meaning').textContent=`The model used only signal data before ${p.t}s. ${p.active?'An OSA event was active at the prediction time; this is a recurrent onset example.':''}`;
 el('features').replaceChildren(...Object.entries(names).map(([k,name])=>{let d=document.createElement('div');d.className='metric';d.textContent=name;let b=document.createElement('b');b.textContent=format(p.f[k],3);d.append(b);let small=document.createElement('small');small.textContent='Change: '+format(p.f[k+'_change'],3);d.append(small);return d}))}

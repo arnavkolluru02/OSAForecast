@@ -62,7 +62,7 @@ def evaluate(df, prevalence, threshold):
     return result
 
 
-def train(frame, metadata, out):
+def train(frame, metadata, out, manifest_path=None):
     out = Path(out)
     if out.exists() and any(out.iterdir()):
         raise ValueError("Output directory is not empty; choose a new run directory.")
@@ -85,7 +85,7 @@ def train(frame, metadata, out):
     report={"status":"SYNTHETIC SOFTWARE CHECK ONLY" if metadata["synthetic"] else "HELD-OUT RESEARCH EVALUATION",
             "timing":metadata["timing"], "splits":{s:sorted(d.subject_id.unique().tolist()) for s,d in parts.items()},
             "notes":["No real-data accuracy claim from synthetic results.",
-                     "Window metrics; not event-level sensitivity or false alarms/hour.",
+                     "Event-level retrospective matching is reported separately from window metrics.",
                      "Probability calibration and threshold use validation participants only.",
                      "Onset risk includes recurrent events and windows with ongoing apnea.",
                      "Fixed capacity; no exhaustive optimization or test-set model selection."],
@@ -116,6 +116,10 @@ def train(frame, metadata, out):
             report["variants"][name]=evaluate(pred,float(ct.osa_target.mean()),threshold)
             report["variants"][name]["feature_count"]=len(cols)
             report["variants"][name]["validation_threshold_sensitivity_target"]=.8
+            if manifest_path is not None:
+                from .alarms import event_scores
+                report["variants"][name]["event_warnings"] = event_scores(
+                    pred, manifest_path, threshold, metadata["timing"])
             joblib.dump(bundle,out/f"{name}.joblib")
             pred.to_csv(out/f"{name}_test_predictions.csv",index=False)
             print(f"Finished {name}: one small classifier",flush=True)
