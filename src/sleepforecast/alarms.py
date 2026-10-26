@@ -4,15 +4,19 @@ import pandas as pd
 from .core import manifest, load_signals, load_labels
 
 
-def event_scores(pred, manifest_path, threshold, timing, cooldown_s=60):
+def event_scores(pred, manifest_path, threshold, timing, cooldown_s=60, cache=None):
     records = {r["record_id"]: r for r in manifest(manifest_path)["records"]}
     total_events = caught = unmatched = 0
     lead_times = []
     monitored_s = 0.0
     for rid, group in pred.groupby("record_id"):
         r = records[rid]
-        d = load_signals(r["signals"])
-        events, coverage = load_labels(r, d["duration"])
+        if cache is not None and rid in cache:
+            events, coverage = cache[rid]
+        else:
+            d = load_signals(r["signals"])
+            events, coverage = load_labels(r, d["duration"])
+            if cache is not None: cache[rid] = events, coverage
         valid = group[group.osa_target.notna()].sort_values("cutoff_s")
         if valid.empty:
             continue
@@ -57,3 +61,21 @@ def event_scores(pred, manifest_path, threshold, timing, cooldown_s=60):
             "median_lead_seconds": float(pd.Series(lead_times).median()) if lead_times else None,
             "rule": f"one alert per {cooldown_s}s; each alert matches at most one scored onset in its forecast interval",
             "limitation": "Retrospective matched events on scored intervals; no prospective clinical validation."}
+
+
+def threshold_for_budget(validation, manifest_path, timing, max_false_per_hour=1.0):
+    """Choose only on validation people; optimize caught events under fixed budget."""
+    import numpy as np
+    scores = validation.dropna(subset=["osa_target"])
+    if scores.empty:
+        raise ValueError("No scored validation windows for alert threshold.")
+    candidates = np.unique(np.r_[0.0, scores.osa_probability.to_numpy(), 1.0])
+    cache = {}
+    feasible = []
+    for threshold in candidates:
+        result = event_scores(scores, manifest_path, threshold, timing, cache=cache)
+        if result["false_alerts_per_hour"] is not None and result["false_alerts_per_hour"] <= max_false_per_hour:
+            feasible.append((result["events_warned"],-result["false_alerts"],float(threshold)))
+    if not feasible:
+        raise ValueError("Validation has no eligible scored monitoring time.")
+    return max(feasible)[2]

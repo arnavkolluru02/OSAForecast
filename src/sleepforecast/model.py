@@ -2,6 +2,8 @@
 from pathlib import Path
 import json
 import platform
+from itertools import combinations
+from math import factorial
 
 import joblib
 import numpy as np
@@ -17,6 +19,41 @@ from threadpoolctl import threadpool_limits
 def probability(bundle, x):
     raw = np.clip(bundle["classifier"].predict_proba(x)[:,1], 1e-6, 1-1e-6)
     return bundle["calibrator"].predict_proba(np.log(raw/(1-raw)).reshape(-1,1))[:,1]
+
+
+def grouped_attribution(bundle, row):
+    """Exact four-group Shapley accounting on calibrated risk vs training medians.
+
+    Hybrid profiles are model probes, not plausible patients or causal effects.
+    """
+    cols = bundle["features"]
+    groups = {
+        "EEG alpha/delta": [k for k in cols if k.startswith("eeg_") and ("alpha" in k or "delta" in k)],
+        "Other EEG": [k for k in cols if k.startswith("eeg_") and not ("alpha" in k or "delta" in k)],
+        "ECG heartbeat timing": [k for k in cols if k.startswith("ecg_") and ("rr_" in k or "hr" in k)],
+        "ECG quality": [k for k in cols if k.startswith("ecg_") and not ("rr_" in k or "hr" in k)],
+    }
+    groups = {k:v for k,v in groups.items() if v}
+    names = list(groups)
+    base = bundle["reference"].copy()
+    values = {}
+    for size in range(len(names)+1):
+        for subset in combinations(names,size):
+            x = base.copy()
+            for name in subset:
+                for col in groups[name]: x[col] = float(row[col])
+            values[frozenset(subset)] = float(probability(bundle,pd.DataFrame([x],columns=cols))[0])
+    n = len(names)
+    contributions = {}
+    for name in names:
+        rest = [k for k in names if k != name]
+        contributions[name] = sum(
+            factorial(len(subset))*factorial(n-len(subset)-1)/factorial(n) *
+            (values[frozenset((*subset,name))]-values[frozenset(subset)])
+            for size in range(n) for subset in combinations(rest,size))
+    return {"reference_probability": values[frozenset()],
+            "contributions": contributions,
+            "method": "Group Shapley model probe relative to training-median feature profile; correlated hybrid profiles may be unrealistic; not causal."}
 
 
 def classification(y, p, threshold):
@@ -103,6 +140,7 @@ def train(frame, metadata, out, manifest_path=None):
             calibrator=LogisticRegression(C=1,max_iter=500).fit(np.log(raw/(1-raw)).reshape(-1,1),cv.osa_target.astype(int))
             bundle={"schema_version":1,"features":cols,"classifier":classifier,
                     "calibrator":calibrator,"timing":metadata["timing"],"synthetic":metadata["synthetic"],
+                    "reference":ct[cols].median().fillna(0).to_dict(),
                     "sklearn_version":sklearn.__version__,"variant":name}
             p=probability(bundle,cv[cols])
             # Highest threshold giving >=80% sensitivity on validation windows.
@@ -112,8 +150,22 @@ def train(frame, metadata, out, manifest_path=None):
             bundle["threshold"]=threshold
             pred=te.copy()
             pred["osa_probability"]=probability(bundle,te[cols])
+            if manifest_path is not None and name in {"combined","ecg_only"}:
+                from .alarms import threshold_for_budget, event_scores
+                validation_predictions = cv.copy()
+                validation_predictions["osa_probability"] = p
+                fair_threshold = threshold_for_budget(validation_predictions, manifest_path,
+                                                       metadata["timing"], max_false_per_hour=1.0)
+                bundle["matched_budget_threshold"] = fair_threshold
+                fair = event_scores(pred,manifest_path,fair_threshold,metadata["timing"])
+                matched_budget = {
+                    "target_validation_false_alerts_per_hour":1.0,
+                    "threshold":fair_threshold,"test_event_warnings":fair,
+                    "note":"Budget selected on validation subjects; tiny datasets have coarse alert counts and the held-out rate may differ."}
             predictions[name]=pred
             report["variants"][name]=evaluate(pred,float(ct.osa_target.mean()),threshold)
+            if name in {"combined","ecg_only"} and manifest_path is not None:
+                report["variants"][name]["matched_budget"] = matched_budget
             report["variants"][name]["feature_count"]=len(cols)
             report["variants"][name]["validation_threshold_sensitivity_target"]=.8
             if manifest_path is not None:

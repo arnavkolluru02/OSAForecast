@@ -5,8 +5,10 @@ import json
 
 import numpy as np
 import pandas as pd
+import joblib
 
 from .core import manifest, load_signals
+from .model import grouped_attribution
 
 
 FEATURES = ["ecg_hr", "ecg_rr_rmssd", "ecg_rr_sd", "eeg_alpha", "eeg_delta",
@@ -17,6 +19,7 @@ def create_viewer(frame, path, out):
     """Embed raw test signals so the entire recording can be browsed offline."""
     out = Path(out)
     pred = pd.read_csv(out / "combined_test_predictions.csv")
+    bundle = joblib.load(out / "combined.joblib")  # Load only the model created in this run.
     ecg = pd.read_csv(out / "ecg_only_test_predictions.csv")
     keys = ["subject_id", "record_id", "cutoff_s"]
     pred = pred.merge(ecg[keys + ["osa_probability"]].rename(columns={"osa_probability":"ecg_probability"}),
@@ -24,8 +27,8 @@ def create_viewer(frame, path, out):
     if pred.ecg_probability.isna().any():
         raise ValueError("ECG-only predictions do not match combined predictions.")
     report = json.loads((out / "report.json").read_text())
-    threshold = report["variants"]["combined"]["osa"]["threshold"]
-    ecg_threshold = report["variants"]["ecg_only"]["osa"]["threshold"]
+    threshold = report["variants"]["combined"].get("matched_budget",{}).get("threshold",report["variants"]["combined"]["osa"]["threshold"])
+    ecg_threshold = report["variants"]["ecg_only"].get("matched_budget",{}).get("threshold",report["variants"]["ecg_only"]["osa"]["threshold"])
     spec = manifest(path)
     files = {r["record_id"]: r for r in spec["records"]}
     recordings = []
@@ -40,8 +43,10 @@ def create_viewer(frame, path, out):
         for row in group.itertuples():
             features = {k: float(getattr(row, k)) for k in FEATURES}
             features.update({k + "_change": float(getattr(row, k + "_change")) for k in FEATURES})
+            probe = grouped_attribution(bundle, row._asdict())
             windows.append({"t": int(row.cutoff_s), "p": float(row.osa_probability),
                             "ecg_p": float(row.ecg_probability),
+                            "probe": probe,
                             "target": int(row.osa_target) if pd.notna(row.osa_target) else None,
                             "active": int(row.osa_active_at_cutoff) if pd.notna(row.osa_active_at_cutoff) else None,
                             "f": features})
@@ -55,7 +60,7 @@ def create_viewer(frame, path, out):
                            "windows": windows})
     data = {"records": recordings, "record_count": int(pred.record_id.nunique()),
             "threshold": threshold, "ecg_threshold": ecg_threshold,
-            "event_summary": {name: report["variants"][name].get("event_warnings")
+            "event_summary": {name: report["variants"][name].get("matched_budget",{}).get("test_event_warnings",report["variants"][name].get("event_warnings"))
                               for name in ["combined", "ecg_only"]},
             "synthetic": bool(spec.get("synthetic")),
             "history": report["timing"]["history"], "gap": report["timing"]["gap"],
@@ -78,7 +83,7 @@ small{color:#bacbe2}.row{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
 <button id="prev">← 30 seconds</button><button id="next">30 seconds →</button>
 <label for="zoom">Visible time</label><select id="zoom"><option value="15">15 seconds</option><option value="30">30 seconds</option><option value="90" selected>90 seconds</option><option value="300">5 minutes</option><option value="900">15 minutes</option></select>
 <button id="marker" aria-pressed="false">Add my marker</button><button id="export">Download my markers</button></div>
-<div class="card"><h2>Event warnings across all test recordings</h2><p>These numbers summarize the entire held-out test split, not just the recording selected below. An event counts as warned about when an alert falls 30–60 seconds before its annotated onset. Repeated alerts within 60 seconds are counted once.</p><div id="summary" class="grid"></div><p><small>Each model's alert threshold was chosen separately on validation recordings. This is not yet a comparison at a matched false-alert rate. Synthetic demo results are not patient evidence.</small></p></div>
+<div class="card"><h2>Event warnings across all test recordings</h2><p>These numbers summarize the entire held-out test split, not just the recording selected below. An event counts as warned about when an alert falls 30–60 seconds before its annotated onset. Repeated alerts within 60 seconds are counted once.</p><div id="summary" class="grid"></div><p><small>Both thresholds were selected on validation recordings using the same target: at most 1 false alert per scored hour. Actual test false-alert rates may differ. Tiny datasets make this estimate very coarse. Synthetic demo results are not patient evidence.</small></p></div>
 <div class="card"><label for="scroll">Scroll through the recording</label><input id="scroll" type="range" min="0" max="1000" value="0"><div id="range"></div>
 <h2>Whole recording: click a warning or OSA onset to jump there</h2><canvas id="overview" aria-label="Full recording with warning and event markers"></canvas></div>
 <div class="legend"><span><i style="background:#63ccec"></i>Signal</span><span><i style="background:#58a6ff"></i>EEG + ECG warning</span><span><i style="background:#71d3a0"></i>ECG-only warning</span><span><i style="background:#f6bd60"></i>Scored OSA onset</span><span><i style="background:#9d89ef"></i>Future forecast interval</span><span><i style="background:#f07196"></i>Your review marker</span></div>
@@ -86,6 +91,7 @@ small{color:#bacbe2}.row{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
 <div class="card"><h2>ECG signal <small>(wheel or drag left/right to move)</small></h2><canvas id="ecg" aria-label="Scrollable ECG waveform"></canvas></div>
 <div class="card"><h2>Selected forecast</h2><div id="selection" class="grid"></div><p id="meaning"></p>
 <label for="forecast">Choose prediction</label><select id="forecast"></select></div>
+<div class="card"><h2>Why the combined model's risk changed</h2><p>Model accounting relative to a typical training feature profile. Positive percentages raised this model's risk; negative percentages lowered it. These are grouped model probes, not physiological causes. Correlated measurements and unrealistic combinations can change the accounting.</p><div id="explanations" class="grid"></div></div>
 <div class="card"><h2>Candidate feature history</h2><label for="feature">Feature</label><select id="feature"></select><canvas id="trend" aria-label="Feature values across prediction times"></canvas>
 <p><small>Feature values use the five minutes before each prediction. RR-based RMSSD is an estimate from detected peaks. A feature's trend and a model prediction do not prove physiological cause.</small></p><div id="features" class="grid"></div></div>
 <p><small>Blue warning markers are forecast cutoffs, not detected OSA onsets. Orange onset markers come from labels used only for retrospective evaluation. Your pink markers are personal review notes; they do not change predictions. Use Download my markers to keep them.</small></p>
@@ -127,7 +133,8 @@ function showSelection(){let r=rec(),p=r.windows[selected];if(!p)return;el('fore
 let items=[['Prediction time',`${p.t}s`],['EEG + ECG risk',`${format(p.p*100,1)}%`],['ECG-only risk',`${format(p.ecg_p*100,1)}%`],['Combined warning',p.p>=DATA.threshold?'Yes':'No'],['ECG-only warning',p.ecg_p>=DATA.ecg_threshold?'Yes':'No'],['Forecast interval',`${p.t+DATA.gap}–${p.t+DATA.gap+DATA.horizon}s`],['Scored onset in interval',p.target?'Yes':'No']];
 el('selection').replaceChildren(...items.map(([name,value])=>{let d=document.createElement('div');d.className='metric';d.textContent=name;let b=document.createElement('b');b.textContent=value;d.append(b);return d}));
 el('meaning').textContent=`The model used only signal data before ${p.t}s. ${p.active?'An OSA event was active at the prediction time; this is a recurrent onset example.':''}`;
-el('features').replaceChildren(...Object.entries(names).map(([k,name])=>{let d=document.createElement('div');d.className='metric';d.textContent=name;let b=document.createElement('b');b.textContent=format(p.f[k],3);d.append(b);let small=document.createElement('small');small.textContent='Change: '+format(p.f[k+'_change'],3);d.append(small);return d}))}
+el('features').replaceChildren(...Object.entries(names).map(([k,name])=>{let d=document.createElement('div');d.className='metric';d.textContent=name;let b=document.createElement('b');b.textContent=format(p.f[k],3);d.append(b);let small=document.createElement('small');small.textContent='Change: '+format(p.f[k+'_change'],3);d.append(small);return d}));
+el('explanations').replaceChildren(...[['Training reference risk',p.probe.reference_probability],...Object.entries(p.probe.contributions)].map(([name,v])=>{let d=document.createElement('div');d.className='metric';d.textContent=name;let b=document.createElement('b');b.textContent=(name==='Training reference risk'?'':v>=0?'+':'')+format(v*100,1)+' percentage points';d.append(b);return d}))}
 function choose(i,jump=true){selected=i;if(jump)center=rec().windows[i].t+15;draw()}
 function record(i){index=i;selected=rec().windows.findIndex(p=>p.target&&p.p>=DATA.threshold);if(selected<0)selected=rec().windows.findIndex(p=>p.target);if(selected<0)selected=0;center=(rec().windows[selected]?.t||width/2)+15;el('forecast').replaceChildren(...rec().windows.map((p,j)=>{let o=document.createElement('option');o.value=j;o.textContent=`${p.t}s · ${format(p.p*100,1)}% risk · ${p.target?'OSA onset':'no onset'}`;return o}));draw()}
 DATA.records.forEach((r,i)=>{let o=document.createElement('option');o.value=i;o.textContent=r.subject+' / '+r.id;el('record').append(o)});

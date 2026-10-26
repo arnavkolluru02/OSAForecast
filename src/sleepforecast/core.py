@@ -102,6 +102,8 @@ def ecg_summary(x, fs):
     rmssd, good = rr_stats(rr)
     if good.sum() < 10:
         raise ValueError("Insufficient usable ECG beats in history.")
+    if 1-good.mean() > .25 or not np.isfinite(rmssd):
+        raise ValueError("Unreliable ECG RR intervals in history.")
     hr = 60/rr[good]
     return {"hr": float(np.median(hr)), "rr_rmssd": float(rmssd),
             "rr_sd": float(np.std(rr[good])*1000), "hr_range": float(np.ptp(hr)),
@@ -181,12 +183,15 @@ def build(path, cfg, labeled=True):
         labels = load_labels(r, d["duration"]) if labeled else None
         tail = cfg.gap + cfg.horizon if labeled else 0
         skipped = 0
+        reasons = {}
         before = len(rows)
         for t in range(cfg.history, int(d["duration"]-tail)+1, cfg.stride):
             try:
                 f = features(d, t, cfg)
-            except ValueError:
+            except ValueError as e:
                 skipped += 1
+                reason = str(e)
+                reasons[reason] = reasons.get(reason, 0) + 1
                 continue
             row = dict(subject_id=r["subject_id"], record_id=r["record_id"],
                        split=r.get("split", "inference"), cutoff_s=t, **f)
@@ -195,6 +200,7 @@ def build(path, cfg, labeled=True):
             rows.append(row)
         audit.append({"record_id": r["record_id"], "rows": len(rows)-before,
                       "rejected_signal_windows": skipped,
+                      "rejection_reasons": reasons,
                       "sha256": {k: (digest if k == "signals" else fingerprint(r[k])) for k in ["signals", "events"] if r.get(k)}})
     if not rows:
         raise ValueError("No usable windows: check duration, timing, sampling and signal quality.")

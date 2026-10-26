@@ -9,7 +9,10 @@ import pandas as pd
 
 from sleepforecast.core import Timing, features, manifest, targets, eeg_summary
 from sleepforecast.alarms import event_scores
+from sleepforecast.edf import import_edf
 from unittest.mock import patch
+import sys
+from types import SimpleNamespace
 
 
 class ForecastTests(unittest.TestCase):
@@ -60,6 +63,26 @@ class ForecastTests(unittest.TestCase):
              patch("sleepforecast.alarms.load_labels",return_value=(labels,[[0,600]])):
             score=event_scores(pred,"unused",.7,{"gap":30,"horizon":30},cooldown_s=60)
         self.assertEqual((score["events"],score["events_warned"],score["false_alerts"]),(1,1,1))
+
+    def test_edf_adapter_requires_exact_channels_and_units(self):
+        class FakeEDF:
+            def __init__(self, path): pass
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+            def getSignalLabels(self): return ["C3-A2","ECG"]
+            def getPhysicalDimension(self, i): return ["uV","mV"][i]
+            def getSampleFrequency(self, i): return 100
+            def readSignal(self, i): return np.ones(1000)*(20 if i == 0 else 1)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules,{"pyedflib":SimpleNamespace(EdfReader=FakeEDF)}):
+            path=Path(tmp)/"a.edf";path.touch()
+            self.assertEqual(import_edf(path,None),["C3-A2","ECG"])
+            with self.assertRaisesRegex(ValueError,"exact channel"):
+                import_edf(path,Path(tmp)/"bad.npz","C3","ECG")
+            target=Path(tmp)/"signals.npz"
+            import_edf(path,target,"C3-A2","ECG")
+            with np.load(target) as z:
+                self.assertAlmostEqual(float(z["eeg"][0]),20e-6)
+                self.assertAlmostEqual(float(z["ecg"][0]),1e-3)
 
 
 if __name__=="__main__": unittest.main()

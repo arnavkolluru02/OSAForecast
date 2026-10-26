@@ -37,18 +37,19 @@ The primary combined EEG/ECG classifier uses histogram gradient boosting:
 No TensorFlow, GPU, CNN, RNN, LSTM, or BiLSTM is needed. These are conservative
 engineering defaults, not a claim of globally optimal hyperparameters.
 
-Features are relative delta/theta/alpha/beta EEG power, ECG-derived median heart
+Features are relative delta/theta/alpha/beta EEG power, alpha/delta ratio with a small denominator floor, ECG-derived median heart
 rate, RR RMSSD and standard deviation, HR range, rejected-RR fraction, and each
 feature's change between the first and last 30 seconds of the history. The
 lightweight ECG detector provides approximate RR features, not certified
 normal-beat HRV. Signal quality and detector agreement need review on each dataset.
 
-Two small comparisons test the hypothesis:
+Three small comparisons test the hypothesis:
 
 1. **ECG-only:** does EEG add useful predictive information?
 2. **Without changes:** do explicit temporal-change features add useful information?
+3. **Without alpha/delta ratio:** does the derived ratio add anything beyond its component bands?
 
-There are only three boosted classifiers, each with a validation-only sigmoid
+There are four boosted classifiers, each with a validation-only sigmoid
 calibrator. The combined model is the prespecified primary model regardless of
 test scores. No architecture sweep or test-driven winner selection. The ablation
 tests these particular measured changes; it does not identify physiological
@@ -92,7 +93,7 @@ annotations. CSV and the common NPZ contract are supported; EDF/WFDB exporters
 are not yet implemented. Missing precise onset labels cannot be inferred from
 coarse positive epochs. Coarse sleep-epoch labels are not silently repurposed.
 
-Outputs include three model bundles, test predictions for each comparison,
+Outputs include four model bundles, test predictions for each comparison,
 `report.json`, and `provenance.json` with input hashes and timing. Data are loaded
 one recording at a time and feature rows remain in memory; very large cohorts
 may need chunked import/caching. No automatic downloads or private-data uploads.
@@ -130,16 +131,20 @@ real-time monitoring service. Do not apply future-aware preprocessing upstream.
 
 Reports contain window AP, AUROC, Brier score, confusion matrix, precision,
 sensitivity, specificity, prevalence baseline, participant bootstrap intervals,
-and paired AP differences for EEG/change contribution. Missing OSA labels are
+paired AP differences for EEG/change contribution, and event-matched warning
+coverage, lead time, and false alerts per scored hour. The combined and ECG-only
+models additionally use a shared example validation budget of one false alert
+per scored hour; thresholds differ and held-out rates may differ. Four-group
+model attribution is displayed relative to training medians; it is not causal.
+Missing OSA labels are
 masked; records explicitly declare scoring coverage. Duplicate participant splits
 and identical signal files across splits are rejected. Two usable people per
 split are only a software minimum; credible research needs many more people,
 events, nights, and independent-site validation. A one-class test set cannot
 establish discrimination. Cluster intervals are exploratory with few people.
 
-These are **window-level metrics**, not event-level sensitivity or merged false
-alarms/hour. Alarm-level evaluation, external validation, device/domain shift
-checks, detector-quality review and prospective testing remain before any useful
+These include retrospective event matches, but external validation, device/domain shift
+checks, reviewed detector quality, and prospective testing remain before any useful
 early-warning claim. The program reports evidence; it does not automatically turn
 a good test score into a clinical conclusion. It is not a diagnostic device.
 

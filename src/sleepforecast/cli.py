@@ -34,8 +34,21 @@ def main():
     p.add_argument("--eeg-to-volts",type=float,default=1)
     p.add_argument("--ecg-to-volts",type=float,default=1)
     p.add_argument("--out",type=Path,required=True)
+    p=sub.add_parser("import-edf",help="List/select two synchronized channels from one EDF/REC recording")
+    p.add_argument("--edf",type=Path,required=True)
+    p.add_argument("--eeg-channel")
+    p.add_argument("--ecg-channel")
+    p.add_argument("--out",type=Path)
     a=parser.parse_args()
     try:
+        if a.command=="import-edf":
+            from .edf import import_edf
+            if (a.eeg_channel or a.ecg_channel or a.out) and not (a.eeg_channel and a.ecg_channel and a.out):
+                raise ValueError("Supply --eeg-channel, --ecg-channel, and --out together, or omit all to list channel names.")
+            labels=import_edf(a.edf,a.out,a.eeg_channel,a.ecg_channel)
+            print("Available channels:",labels)
+            if a.out: print(f"Saved {a.out}; supply separate scored OSA onset labels and verify synchronization.")
+            return
         if a.command=="import-csv":
             d=pd.read_csv(a.csv)
             times=d[a.time_column].to_numpy(float)

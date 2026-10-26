@@ -5,6 +5,20 @@ The pipeline accepts NPZ recordings and includes synchronized CSV import.
 EDF/WFDB/hospital exports need conversion with the actual channel names, clocks,
 units and event taxonomy. EEG/ECG alone do not provide independent apnea labels.
 
+For a single EDF/REC file containing both signals, install the optional EDF
+reader with `python -m pip install pyedflib`, then list exact channel names:
+
+```powershell
+python -m sleepforecast import-edf --edf private_data/night.rec
+python -m sleepforecast import-edf --edf private_data/night.rec --eeg-channel "C3-A2" --ecg-channel "ECG" --out private_data/night.npz
+```
+
+This converter accepts V/mV/uV physical units, preserves each channel's native
+sample rate, and rejects differing durations. It does not align separate files,
+repair gaps, map event annotations, or verify channel time offsets. Review the
+EDF header and a small waveform sample before trusting the output. Event onset
+labels still need a separate normalized CSV and explicit scoring coverage.
+
 ## Signals
 
 One NPZ per recording, written with `numpy.savez_compressed`:
