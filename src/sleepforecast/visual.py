@@ -27,6 +27,7 @@ def create_viewer(frame, path, out):
     if pred.ecg_probability.isna().any():
         raise ValueError("ECG-only predictions do not match combined predictions.")
     report = json.loads((out / "report.json").read_text())
+    provenance = json.loads((out / "provenance.json").read_text())
     threshold = report["variants"]["combined"].get("matched_budget",{}).get("threshold",report["variants"]["combined"]["osa"]["threshold"])
     ecg_threshold = report["variants"]["ecg_only"].get("matched_budget",{}).get("threshold",report["variants"]["ecg_only"]["osa"]["threshold"])
     spec = manifest(path)
@@ -63,6 +64,7 @@ def create_viewer(frame, path, out):
             "event_summary": {name: report["variants"][name].get("matched_budget",{}).get("test_event_warnings",report["variants"][name].get("event_warnings"))
                               for name in ["combined", "ecg_only"]},
             "synthetic": bool(spec.get("synthetic")),
+            "quality_audit": provenance.get("records", []),
             "history": report["timing"]["history"], "gap": report["timing"]["gap"],
             "horizon": report["timing"]["horizon"]}
     payload = json.dumps(data, allow_nan=False).replace("<", "\\u003c")
@@ -79,11 +81,13 @@ input[type=range]{width:100%}canvas{width:100%;height:170px;display:block;backgr
 small{color:#bacbe2}.row{display:flex;align-items:center;flex-wrap:wrap;gap:6px}.row label{margin-left:10px}
 </style><main><h1>OSA forecast: explore a recording</h1>
 <p>Move through EEG and ECG together. Blue markers are combined-model warnings and green markers are ECG-only warnings at the prediction time; orange markers are independently scored OSA onsets. The shaded purple interval is 30–60 seconds after the selected warning.</p>
+<p class="row"><a href="#event-results">Event results</a><a href="#signal-quality">Rejected windows</a><a href="#risk-explanation">Risk explanations</a><a href="#data-guide">EDF import and protocol</a></p>
 <div id="status" class="note"></div><div class="card row"><label for="record">Patient recording</label><select id="record"></select>
 <button id="prev">← 30 seconds</button><button id="next">30 seconds →</button>
 <label for="zoom">Visible time</label><select id="zoom"><option value="15">15 seconds</option><option value="30">30 seconds</option><option value="90" selected>90 seconds</option><option value="300">5 minutes</option><option value="900">15 minutes</option></select>
 <button id="marker" aria-pressed="false">Add my marker</button><button id="export">Download my markers</button></div>
-<div class="card"><h2>Event warnings across all test recordings</h2><p>These numbers summarize the entire held-out test split, not just the recording selected below. An event counts as warned about when an alert falls 30–60 seconds before its annotated onset. Repeated alerts within 60 seconds are counted once.</p><div id="summary" class="grid"></div><p><small>Both thresholds were selected on validation recordings using the same target: at most 1 false alert per scored hour. Actual test false-alert rates may differ. Tiny datasets make this estimate very coarse. Synthetic demo results are not patient evidence.</small></p></div>
+<div class="card" id="event-results"><h2>Event warnings across all test recordings</h2><p>These numbers summarize the entire held-out test split, not just the recording selected below. An event counts as warned about when an alert falls 30–60 seconds before its annotated onset. Repeated alerts within 60 seconds are counted once.</p><div id="summary" class="grid"></div><p><small>Both thresholds were selected on validation recordings using the same target: at most 1 false alert per scored hour. Actual test false-alert rates may differ. Tiny datasets make this estimate very coarse. Synthetic demo results are not patient evidence.</small></p></div>
+<div class="card" id="signal-quality"><h2>Signal window audit</h2><p>Each attempted five-minute input window may be rejected for unusable signal data. Counts below include all split recordings; a zero means this synthetic demo produced no rejected windows. Detailed reasons are also saved in models/provenance.json.</p><div id="audit" class="grid"></div></div>
 <div class="card"><label for="scroll">Scroll through the recording</label><input id="scroll" type="range" min="0" max="1000" value="0"><div id="range"></div>
 <h2>Whole recording: click a warning or OSA onset to jump there</h2><canvas id="overview" aria-label="Full recording with warning and event markers"></canvas></div>
 <div class="legend"><span><i style="background:#63ccec"></i>Signal</span><span><i style="background:#58a6ff"></i>EEG + ECG warning</span><span><i style="background:#71d3a0"></i>ECG-only warning</span><span><i style="background:#f6bd60"></i>Scored OSA onset</span><span><i style="background:#9d89ef"></i>Future forecast interval</span><span><i style="background:#f07196"></i>Your review marker</span></div>
@@ -91,14 +95,16 @@ small{color:#bacbe2}.row{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
 <div class="card"><h2>ECG signal <small>(wheel or drag left/right to move)</small></h2><canvas id="ecg" aria-label="Scrollable ECG waveform"></canvas></div>
 <div class="card"><h2>Selected forecast</h2><div id="selection" class="grid"></div><p id="meaning"></p>
 <label for="forecast">Choose prediction</label><select id="forecast"></select></div>
-<div class="card"><h2>Why the combined model's risk changed</h2><p>Model accounting relative to a typical training feature profile. Positive percentages raised this model's risk; negative percentages lowered it. These are grouped model probes, not physiological causes. Correlated measurements and unrealistic combinations can change the accounting.</p><div id="explanations" class="grid"></div></div>
+<div class="card" id="risk-explanation"><h2>Why the combined model's risk changed</h2><p>Select a forecast above to see EEG alpha/delta, other EEG, ECG heartbeat timing, and ECG quality contributions. Positive percentages raised this model's risk relative to a training reference profile; negative percentages lowered it. These are model probes, not physiological causes. Correlated measurements and unrealistic combinations can change the accounting.</p><div id="explanations" class="grid"></div></div>
 <div class="card"><h2>Candidate feature history</h2><label for="feature">Feature</label><select id="feature"></select><canvas id="trend" aria-label="Feature values across prediction times"></canvas>
 <p><small>Feature values use the five minutes before each prediction. RR-based RMSSD is an estimate from detected peaks. A feature's trend and a model prediction do not prove physiological cause.</small></p><div id="features" class="grid"></div></div>
 <p><small>Blue warning markers are forecast cutoffs, not detected OSA onsets. Orange onset markers come from labels used only for retrospective evaluation. Your pink markers are personal review notes; they do not change predictions. Use Download my markers to keep them.</small></p>
+<div class="card" id="data-guide"><h2>Real data importer and study protocol</h2><p>EDF import is a command in the project, not a button in this synthetic viewer. In your project terminal, install the optional reader with <code>.\.venv\Scripts\python.exe -m pip install pyedflib</code>, then list channel names using <code>.\.venv\Scripts\python.exe -m sleepforecast import-edf --edf private_data\night.rec</code>. Choose both channel names and an output NPZ as described in <strong>docs/FORECAST_DATA.md</strong>. Respiratory onset labels must be supplied separately.</p><p>The written evaluation rules are in <strong>docs/STUDY_PROTOCOL.md</strong> in the project folder. The event counts and alert matching rules above are its software implementation. This synthetic viewer cannot establish clinical forecasting accuracy.</p></div>
 </main><script>const DATA=PAYLOAD;
 const el=id=>document.getElementById(id),format=(n,d=1)=>Number.isFinite(n)?n.toFixed(d):'—';
 const names={ecg_hr:'Heart rate (beats/min)',ecg_rr_rmssd:'RR-based RMSSD (ms)',ecg_rr_sd:'RR SD (ms)',eeg_alpha:'Relative alpha power',eeg_delta:'Relative delta power',eeg_alpha_delta_ratio:'Alpha/delta ratio'};
 for(const [key,title] of [['combined','EEG + ECG'],['ecg_only','ECG only']]){let s=DATA.event_summary[key],card=document.createElement('div');card.className='metric';let heading=document.createElement('b');heading.textContent=title;card.append(heading);for(const line of [`Events warned about: ${s?.events_warned??'—'} of ${s?.events??'—'}`,`False alerts: ${s?.false_alerts??'—'} (${s?.false_alerts_per_hour==null?'—':format(s.false_alerts_per_hour,2)} per scored hour)`,`Median warning lead: ${s?.median_lead_seconds==null?'—':format(s.median_lead_seconds,1)+' seconds'}`]){let p=document.createElement('p');p.textContent=line;card.append(p)}el('summary').append(card)}
+for(const r of DATA.quality_audit){let card=document.createElement('div');card.className='metric';let reasons=Object.entries(r.rejection_reasons||{}).map(([why,n])=>`${why}: ${n}`).join('; ');card.textContent=`${r.record_id}: ${r.rows} accepted, ${r.rejected_signal_windows} rejected. ${reasons||'No rejection reasons.'}`;el('audit').append(card)}
 let index=0,selected=0,center=300,width=90,adding=false,markers={};
 const rec=()=>DATA.records[index];
 function samples(channel){let binary=atob(channel.data),buf=new ArrayBuffer(binary.length),bytes=new Uint8Array(buf);for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);return new Float32Array(buf)}
