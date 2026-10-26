@@ -55,6 +55,8 @@ def create_viewer(frame, path, out):
                            "windows": windows})
     data = {"records": recordings, "record_count": int(pred.record_id.nunique()),
             "threshold": threshold, "ecg_threshold": ecg_threshold,
+            "event_summary": {name: report["variants"][name].get("event_warnings")
+                              for name in ["combined", "ecg_only"]},
             "synthetic": bool(spec.get("synthetic")),
             "history": report["timing"]["history"], "gap": report["timing"]["gap"],
             "horizon": report["timing"]["horizon"]}
@@ -76,6 +78,7 @@ small{color:#bacbe2}.row{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
 <button id="prev">← 30 seconds</button><button id="next">30 seconds →</button>
 <label for="zoom">Visible time</label><select id="zoom"><option value="15">15 seconds</option><option value="30">30 seconds</option><option value="90" selected>90 seconds</option><option value="300">5 minutes</option><option value="900">15 minutes</option></select>
 <button id="marker" aria-pressed="false">Add my marker</button><button id="export">Download my markers</button></div>
+<div class="card"><h2>Event warnings across all test recordings</h2><p>These numbers summarize the entire held-out test split, not just the recording selected below. An event counts as warned about when an alert falls 30–60 seconds before its annotated onset. Repeated alerts within 60 seconds are counted once.</p><div id="summary" class="grid"></div><p><small>Each model's alert threshold was chosen separately on validation recordings. This is not yet a comparison at a matched false-alert rate. Synthetic demo results are not patient evidence.</small></p></div>
 <div class="card"><label for="scroll">Scroll through the recording</label><input id="scroll" type="range" min="0" max="1000" value="0"><div id="range"></div>
 <h2>Whole recording: click a warning or OSA onset to jump there</h2><canvas id="overview" aria-label="Full recording with warning and event markers"></canvas></div>
 <div class="legend"><span><i style="background:#63ccec"></i>Signal</span><span><i style="background:#58a6ff"></i>EEG + ECG warning</span><span><i style="background:#71d3a0"></i>ECG-only warning</span><span><i style="background:#f6bd60"></i>Scored OSA onset</span><span><i style="background:#9d89ef"></i>Future forecast interval</span><span><i style="background:#f07196"></i>Your review marker</span></div>
@@ -89,6 +92,7 @@ small{color:#bacbe2}.row{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
 </main><script>const DATA=PAYLOAD;
 const el=id=>document.getElementById(id),format=(n,d=1)=>Number.isFinite(n)?n.toFixed(d):'—';
 const names={ecg_hr:'Heart rate (beats/min)',ecg_rr_rmssd:'RR-based RMSSD (ms)',ecg_rr_sd:'RR SD (ms)',eeg_alpha:'Relative alpha power',eeg_delta:'Relative delta power',eeg_alpha_delta_ratio:'Alpha/delta ratio'};
+for(const [key,title] of [['combined','EEG + ECG'],['ecg_only','ECG only']]){let s=DATA.event_summary[key],card=document.createElement('div');card.className='metric';let heading=document.createElement('b');heading.textContent=title;card.append(heading);for(const line of [`Events warned about: ${s?.events_warned??'—'} of ${s?.events??'—'}`,`False alerts: ${s?.false_alerts??'—'} (${s?.false_alerts_per_hour==null?'—':format(s.false_alerts_per_hour,2)} per scored hour)`,`Median warning lead: ${s?.median_lead_seconds==null?'—':format(s.median_lead_seconds,1)+' seconds'}`]){let p=document.createElement('p');p.textContent=line;card.append(p)}el('summary').append(card)}
 let index=0,selected=0,center=300,width=90,adding=false,markers={};
 const rec=()=>DATA.records[index];
 function samples(channel){let binary=atob(channel.data),buf=new ArrayBuffer(binary.length),bytes=new Uint8Array(buf);for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);return new Float32Array(buf)}

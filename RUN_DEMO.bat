@@ -9,17 +9,17 @@ if errorlevel 1 goto failed
 :install
 .venv\Scripts\python.exe -m pip install -e .
 if errorlevel 1 goto failed
-if exist "forecast_runs\demo_compare\models\viewer.html" goto results
-if exist "forecast_runs\demo_compare" goto existing
-.venv\Scripts\python.exe -m sleepforecast demo --out forecast_runs/demo_compare
+if exist "forecast_runs\demo_summary\models\viewer.html" goto results
+if exist "forecast_runs\demo_summary" goto existing
+.venv\Scripts\python.exe -m sleepforecast demo --out forecast_runs/demo_summary
 if errorlevel 1 goto failed
 :results
-start "" "%CD%\forecast_runs\demo_compare\models\viewer.html"
+start "" "%CD%\forecast_runs\demo_summary\models\viewer.html"
 echo Visual report opened in your browser. These results use artificial data only.
 pause
 exit /b 0
 :existing
-echo forecast_runs\demo_compare already exists without a complete viewer.
+echo forecast_runs\demo_summary already exists without a complete viewer.
 echo Rename that folder and run this launcher again; existing data will not be overwritten.
 pause
 exit /b 1
