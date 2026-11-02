@@ -21,6 +21,19 @@ hypopnea and periodic breathing are distinct non-target events. Windows near
 four training, two validation and two test subjects. Keep generated data and
 model artifacts in the ignored `private_data/` and `forecast_runs/` directories.
 
+The first eight-person pilot produced 6,478 feature windows. The two test
+participants had five scored obstructive apneas. Under the example validation
+budget of at most one false alert per hour, both models selected a threshold
+of 1.0 and issued no test warnings. Window average precision was 0.00416 for
+EEG+ECG and 0.00324 for ECG alone, with a test positive-window prevalence of
+0.00278. These descriptive values are too unstable to rank the models.
+
+For a broader *exploratory* run, obtain all 25 records and use
+`scripts/ucddb_full.py` with the same two directory arguments, then train on
+its manifest in a new output directory. The full split is fixed in that
+script (15 train, five validation, five test). Because the pilot results have
+already been inspected, the full-cohort run is not a pristine confirmation.
+
 **Limitations:** This eight-person split is a pipeline test, with very few
 obstructive events in test. EDF physical dimensions are `NV` with unusual
 calibration fields. The adapter interprets this literally, but amplitude and
