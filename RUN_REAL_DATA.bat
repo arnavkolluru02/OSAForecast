@@ -4,7 +4,8 @@ cd /d "%~dp0"
 set "RUN_DIR=forecast_runs\ucddb_full_exploratory"
 if exist "%RUN_DIR%\viewer.html" goto open
 if not exist ".venv\Scripts\python.exe" (
-  py -3.12 -m venv .venv
+  py -3.11 -m venv .venv
+  if errorlevel 1 py -3.12 -m venv .venv
   if errorlevel 1 goto failed
 )
 .venv\Scripts\python.exe -m pip install -e . pyedflib
