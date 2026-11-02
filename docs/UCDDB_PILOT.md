@@ -34,6 +34,21 @@ its manifest in a new output directory. The full split is fixed in that
 script (15 train, five validation, five test). Because the pilot results have
 already been inspected, the full-cohort run is not a pristine confirmation.
 
+The 25-person run produced 20,234 usable windows. The raw annotations contained
+216 obstructive apneas (82 training, 27 validation, 107 test); 105 test events
+were eligible for retrospective warning scoring. At the validation-selected
+example budget of at most one false alert per hour, both models selected
+threshold 1.0 and warned about **0/105** eligible test events, with zero false
+alerts over 33.1 scored test hours. Window average precision was 0.0231 for
+EEG+ECG versus 0.0324 for ECG-only (positive-window prevalence 0.0252), and
+AUROC was 0.415 versus 0.588. The participant-bootstrap interval for the
+average-precision difference includes zero. This exploratory run offers no
+evidence of improved forecasting from EEG. A threshold of 1.0 is effectively
+a no-warning model, not a desirable clinical result. Revisit calibration,
+label timing, signal quality, and alert policy on a *new development cohort*
+before evaluating a locked version on an independent dataset; do not tune on
+these test participants.
+
 **Limitations:** This eight-person split is a pipeline test, with very few
 obstructive events in test. EDF physical dimensions are `NV` with unusual
 calibration fields. The adapter interprets this literally, but amplitude and
