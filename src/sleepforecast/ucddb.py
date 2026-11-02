@@ -8,6 +8,8 @@ from datetime import datetime, timedelta
 import json
 from pathlib import Path
 import re
+import os
+import zipfile
 
 import numpy as np
 
@@ -63,8 +65,23 @@ def convert_record(rec, annotation, out_dir):
         raise ValueError(f"Unparsed/out-of-bounds respiratory events in {annotation}: {rejected[:3]}")
     rows.sort()
     target = out_dir / rec.stem
-    np.savez_compressed(target.with_suffix(".npz"), eeg=eeg, ecg=ecg,
-                        eeg_fs=fs[0], ecg_fs=fs[1])
+    destination = target.with_suffix(".npz")
+    temporary = target.with_name(target.name + ".partial.npz")
+    # Validate the archive before publishing it: a truncated conversion must
+    # never silently enter a manifest as a complete night.
+    for attempt in range(3):
+        np.savez_compressed(temporary, eeg=eeg, ecg=ecg,
+                            eeg_fs=fs[0], ecg_fs=fs[1])
+        try:
+            with zipfile.ZipFile(temporary) as archive:
+                if archive.testzip() is not None:
+                    raise zipfile.BadZipFile("NPZ checksum mismatch")
+            break
+        except zipfile.BadZipFile:
+            temporary.unlink(missing_ok=True)
+            if attempt == 2:
+                raise ValueError(f"Could not write a verified NPZ for {rec}")
+    os.replace(temporary, destination)
     with target.with_name(target.name + "_events.csv").open("w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(("start_s", "end_s", "kind"))
