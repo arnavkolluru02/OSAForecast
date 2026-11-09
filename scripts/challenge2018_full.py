@@ -5,6 +5,7 @@ records are assigned to new fixed person-level splits, with the last 198
 held out. All previously inspected first 120 records stay in development.
 """
 import csv
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 from pathlib import Path
 import subprocess
@@ -98,8 +99,7 @@ def main():
     # first 120 subjects have already been examined in exploratory runs.
     split = {rid: "train" if i < 696 else "validation" if i < 796 else "test"
              for i, rid in enumerate(records)}
-    entries = []
-    for i, rid in enumerate(records):
+    def process(rid):
         meta = OUT / (rid + ".json")
         if meta.exists():
             entry = json.loads(meta.read_text())
@@ -113,13 +113,20 @@ def main():
             meta.write_text(json.dumps(entry, indent=2))
         if entry["record_id"] != rid or entry["split"] != split[rid]:
             raise ValueError(f"Inconsistent cached split for {rid}")
-        entries.append(entry)
         # Keep the header and annotation, but remove the bulky MAT only after
         # verified NPZ and event CSV are published with their metadata.
         (RAW / rid / (rid + ".mat")).unlink(missing_ok=True)
-        print(f"[{i+1}/994] {rid} {entry['split']} osa={entry['audit']['osa']}", flush=True)
+        return entry
+
+    entries = {}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = {pool.submit(process, rid): rid for rid in records}
+        for i, future in enumerate(as_completed(futures), 1):
+            entry = future.result()
+            entries[entry["record_id"]] = entry
+            print(f"[{i}/994] {entry['record_id']} {entry['split']} osa={entry['audit']['osa']}", flush=True)
     (OUT / "manifest.json").write_text(json.dumps({"schema_version": 1,
-        "synthetic": False, "records": entries}, indent=2))
+        "synthetic": False, "records": [entries[rid] for rid in records]}, indent=2))
     print("Ready:", OUT / "manifest.json", flush=True)
 
 
