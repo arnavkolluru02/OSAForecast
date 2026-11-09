@@ -51,7 +51,7 @@ def convert(raw, out, record):
             if not 0 <= start < time <= h.sig_len / h.fs:
                 raise ValueError(f"Invalid event bounds: {record} {name}")
             events.append((start, time, MAP[name]))
-    if opened or not events:
+    if opened:
         raise ValueError(f"Missing/unpaired respiratory annotations: {record}")
     signals = wfdb.rdrecord(str(stem), channels=[eeg, ecg]).p_signal
     if not np.isfinite(signals).all():
@@ -75,12 +75,14 @@ def main():
     ap.add_argument("--raw", type=Path, default=Path("private_data/challenge2018/raw"))
     ap.add_argument("--out", type=Path, default=Path("private_data/challenge2018/converted"))
     ap.add_argument("--n", type=int, default=30)
+    ap.add_argument("--start", type=int, default=0,
+                    help="Zero-based starting record in the public training RECORDS list")
     a = ap.parse_args()
-    if a.n < 6:
+    if a.n < 6 or a.start < 0:
         ap.error("At least six subjects required")
     fetch(BASE + "/RECORDS", a.raw / "RECORDS")
     ids = [line.split("/")[1] for line in (a.raw / "RECORDS").read_text().splitlines()
-           if line.startswith("training/")][:a.n]
+           if line.startswith("training/")][a.start:a.start + a.n]
     if len(ids) != a.n or len(set(ids)) != len(ids):
         raise ValueError("Unexpected RECORDS list")
 
