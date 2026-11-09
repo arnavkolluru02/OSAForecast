@@ -1,0 +1,2 @@
+dataset,run,participants,usable_windows,test_eligible_onsets,combined_event_alerts,ecg_only_event_alerts,test_scored_hours,combined_average_precision,ecg_only_average_precision,test_positive_window_prevalence,combined_auroc,ecg_only_auroc,alert_budget_per_hour,status
+UCDDB,full_exploratory,25,20234,105,0,0,33.1,0.0231,0.0324,0.0252,0.415,0.588,1.0,historical_exploratory_not_external_validation
