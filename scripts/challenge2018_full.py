@@ -18,7 +18,8 @@ import wfdb
 BASE = "https://physionet-open.s3.amazonaws.com/challenge-2018/1.0.0"
 KINDS = {"resp_obstructiveapnea": "osa", "resp_centralapnea": "central_apnea",
          "resp_mixedapnea": "other", "resp_hypopnea": "hypopnea",
-         "resp_partialobstructive": "other", "resp_cheynestokesbreath": "other"}
+         "resp_partialobstructive": "other", "resp_cheynestokesbreath": "other",
+         "resp_hypoventilation": "other"}
 ROOT = Path("private_data/challenge2018_full")
 RAW = ROOT / "raw"
 OUT = ROOT / "converted"
