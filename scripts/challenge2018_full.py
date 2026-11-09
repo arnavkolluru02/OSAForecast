@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 import numpy as np
 import wfdb
@@ -27,9 +28,15 @@ def fetch(url, dest):
     if dest.exists() and dest.stat().st_size:
         return
     temp = dest.with_name(dest.name + ".partial")
-    subprocess.run(["curl", "-fsSL", "--retry", "5", "--retry-all-errors",
-                    "--retry-delay", "3", "--max-time", "600", "-o", str(temp), url],
-                   check=True, stdout=subprocess.DEVNULL)
+    for attempt in range(8):
+        result = subprocess.run(["curl", "-fsSL", "--retry", "3", "--retry-all-errors",
+                                 "--retry-delay", "3", "--max-time", "600", "-o", str(temp), url],
+                                stdout=subprocess.DEVNULL)
+        if result.returncode == 0:
+            break
+        time.sleep(min(60, 5 * (attempt + 1)))
+    else:
+        raise RuntimeError(f"Download repeatedly failed: {url}")
     if not temp.stat().st_size:
         raise ValueError(f"Empty download {url}")
     temp.replace(dest)
@@ -119,7 +126,7 @@ def main():
         return entry
 
     entries = {}
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=2) as pool:
         futures = {pool.submit(process, rid): rid for rid in records}
         for i, future in enumerate(as_completed(futures), 1):
             entry = future.result()
