@@ -1,37 +1,61 @@
 # OSAForecast
 
-Can an AI model use subtle changes in EEG and ECG activity to predict an obstructive sleep apnea event before it begins?
+A research model testing whether five minutes of past **EEG + ECG** can forecast a new **obstructive sleep apnea onset 30–60 seconds ahead**. The primary model is histogram gradient boosting; ECG-only and feature ablations are comparisons.
 
-This project uses five minutes of past EEG/ECG measurements to predict a new apnea onset 30–60 seconds ahead. It includes one small primary classifier and two comparisons that test whether EEG and temporal changes help. It runs on a CPU.
+**Status (2026-11-09):** The synthetic demo and an exploratory 25-person UCDDB run exist. The latter warned about **0 of 105 eligible held-out onsets** at the prespecified example false-alert budget. **No Challenge 2018 retraining or independent external validation has been completed.** This is research software, not a clinical alert.
 
-**Status:** Working research software tested on artificial data. Real prediction accuracy has not been established. No real-data trained forecasting model is included.
+Plain-language results: [UCDDB pilot and full cohort](docs/UCDDB_PILOT.md). Datasets and their roles: [SOURCES.md](SOURCES.md). Full timing and evaluation method: [docs/FORECASTING.md](docs/FORECASTING.md).
 
-## Start here (Windows / VS Code)
+## The app (for researchers and reviewers)
 
-If you cloned the repository, open it in VS Code and run `git pull` in its terminal to get updates. Double-click **RUN_DEMO.bat** or run `.\RUN_DEMO.bat` in that terminal. It creates `forecast_runs/demo_explained_v2/models/viewer.html` and opens the visual report in your browser. Later runs reopen this report. Older generated `viewer.html` files are not refreshed by `git pull`.
+On Windows, run `RUN_DEMO.bat` to open the portable visual report for **artificial data**. If you have downloaded and processed UCDDB locally, `RUN_REAL_DATA.bat` opens its separate exploratory report. The viewer shows past signal windows, forecast probabilities, labeled onsets, matched warnings, and downloadable predictions. The saved synthetic tab is a software reference, not an accuracy benchmark.
 
-Alternatively, open the new folder in VS Code, choose Terminal → New Terminal, and run these PowerShell commands one at a time:
+## One command / one object
 
 ```powershell
 .\RUN_DEMO.bat
+.\RUN_REAL_DATA.bat
 ```
 
-Python 3.11 or 3.12 must already be installed. The launcher refreshes the installed project code if `.venv` already exists.
+The second command downloads 25 UCDDB records, converts them, extracts past-only features, trains, and evaluates. It can take substantial time and disk space. Existing downloads are reused. Do not interrupt while feature extraction is running; the next stage prints training/evaluation progress and produces `forecast_runs/ucddb_full_exploratory/viewer.html`.
 
-Open **forecast_runs/demo_explained_v2/models/viewer.html** in your browser to move through the EEG and ECG recording, zoom from 15 seconds to 15 minutes, click model warnings or labeled onsets, inspect candidate feature trends, and add/download your own review markers. The page links to event results, rejected window audit, grouped risk explanations, and a real-data guide. **report.json** contains aggregate window results, **provenance.json** contains rejected window counts and reasons, and **combined_test_predictions.csv** contains individual test predictions. Older demo results do not change automatically. Demo results concern artificial signals only.
+```powershell
+.\.venv\Scripts\python.exe -m sleepforecast train --manifest private_data\ucddb\full_converted\manifest.json --out forecast_runs\ucddb_full_exploratory
+```
 
-The viewer embeds up to three test recordings to stay portable; the CSV and report still cover all test recordings. It displays combined EEG+ECG risk and ECG-only risk together. Orange event markers are retrospective labels, never input to the forecast. Pink markers are notes you add and can download as CSV. The report counts matched event warnings, lead times, and false alerts per scored hour. Alert thresholds are selected on validation people under the same example false-alert budget; actual test rates can differ. The viewer shows grouped model attribution relative to a training reference profile. These shares are model accounting, not proof of cause, and correlated EEG features may make them unstable. The model includes alpha/delta ratio and tests a fourth variant without that ratio.
+## Pipeline (individual steps)
 
-Read [the study protocol](docs/STUDY_PROTOCOL.md) before interpreting or changing the outcome, warning rule, or participant split. Real-data EDF conversion is available as `import-edf` when the optional `pyedflib` package is installed; respiratory-event annotations still need independent mapping and validation.
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e . pyedflib
+.\.venv\Scripts\python.exe scripts\download_ucddb.py private_data\ucddb
+.\.venv\Scripts\python.exe scripts\ucddb_full.py private_data\ucddb private_data\ucddb\full_converted
+.\.venv\Scripts\python.exe -m sleepforecast train --manifest private_data\ucddb\full_converted\manifest.json --out forecast_runs\ucddb_full_exploratory
+```
 
-## Your real recordings later
+The model uses only `[t-300,t)` as input and predicts a newly scored obstructive apnea in `[t+30,t+60)`. It does not train on future signals, apnea annotations as features, or the teammate's cardiac outcome labels. Training, calibration/alert selection, and test people are separate. See [the study protocol](docs/STUDY_PROTOCOL.md).
 
-See [Data requirements](docs/FORECAST_DATA.md) for synchronized EEG/ECG and precise apnea-onset labels, and [Training and prediction](docs/FORECASTING.md) for commands. Arbitrary hospital exports need mapping to the documented input format.
+## Datasets
 
-- `src/sleepforecast/`: forecasting code
-- `tests/`: timing and leakage checks
-- `docs/`: method and data requirements
-- `private_data/`: your local recordings (excluded from Git)
-- `forecast_runs/`: generated results (excluded from Git)
+| Dataset | Teammate's use | Appropriate use for this exact forecast |
+|---|---|---|
+| PhysioNet/CinC Challenge 2018 | Main sleep cohort; apnea/hypopnea forecast and cardiac analyses | **Candidate next training cohort** after independently mapping event types, timestamps, EEG/ECG channels and quality. Not yet imported or trained here. |
+| MIT-BIH Polysomnographic Database (SLPDB) | External sleep ECG, QRS/beat tests | 30-second respiratory labels do not establish an exact onset 30–60 seconds ahead; useful for signal checks or a separately defined coarse target. |
+| MIT-BIH Arrhythmia; INCART | BeatNet training and external testing | Cardiac beat classification only; no appropriate synchronized EEG and obstructive onset target. |
+| MIT-BIH AF | AFNet | Atrial-fibrillation task only. |
+| NSR, NSR2, CHF, CHF2, SDDB | Heart-risk signature | Cardiac-risk task only. |
+| SHHS | Planned, access request | Potential future external study after authorized access and label audit. |
+| UCDDB | Not in teammate's model | Existing **exploratory** OSAForecast dataset; historical result retained for transparency, not pooled into proposed Challenge 2018 training. |
 
-There is one project and one main branch. No old detection models or old results are included.
+See [SOURCES.md](SOURCES.md) for the direct dataset links. The teammate's `apnea_forecast` predicts apnea **or hypopnea in the next 30 seconds** using a 60-second history. Its published summary is **not** a result for this project's obstructive-only 30–60-second task. Their code uses person-grouped five-fold validation and an external SLPDB check; it does not implement a 75%-from-one-dataset/25%-from-another training blend.
+
+## Safeguards
+
+- Keep participants separate across training, validation and test; never split windows from one person across sets.
+- Keep the obstructive-only target and 30–60-second lead time fixed before evaluation. Report null or negative EEG contribution honestly; no positive correlation is imposed.
+- Verify Challenge 2018 annotation semantics and timestamps against example recordings before converting; its arousal label is **not** the apnea onset label.
+- No zero-phase whole-record preprocessing, centered windows crossing the cutoff, or future-aware normalization.
+- Select alert threshold on validation people only; test people remain untouched. Report event recall, false alerts per scored hour, prevalence and uncertainty alongside window metrics.
+- Keep raw data and generated model files locally under ignored `private_data/` and `forecast_runs/`; do not commit patient recordings.
+- The historical UCDDB exploratory summary is available as [CSV](results/ucddb_exploratory_summary.csv). No Challenge 2018 accuracy number is claimed until its raw data are obtained and this distinct task is trained and tested.
+
+For the proposed next cohort and blockers, see [DATASET_PLAN.md](docs/DATASET_PLAN.md).
