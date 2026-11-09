@@ -4,7 +4,7 @@ Dataset roles were checked against the teammate's supplied `SOURCES.md`, `README
 
 | Dataset | Link | Teammate's role | OSAForecast status |
 |---|---|---|---|
-| PhysioNet/CinC Challenge 2018 | https://physionet.org/content/challenge-2018/1.0.0/ | Main PSG cohort, apnea/hypopnea and cardiac analyses | Candidate obstructive-only forecast training; not downloaded here |
+| PhysioNet/CinC Challenge 2018 | https://physionet.org/content/challenge-2018/1.0.0/ | Main PSG cohort, apnea/hypopnea and cardiac analyses | First 30 training nights downloaded, converted, trained and evaluated; full cohort pending |
 | MIT-BIH Polysomnographic Database | https://physionet.org/content/slpdb/1.0.0/ | Sleep ECG external/QRS test | Coarse 30-second annotations; no precise onset target verified |
 | MIT-BIH Arrhythmia | https://physionet.org/content/mitdb/1.0.0/ | BeatNet training/testing | Different target |
 | St Petersburg INCART | https://physionet.org/content/incartdb/1.0.0/ | BeatNet external test | Different target |
