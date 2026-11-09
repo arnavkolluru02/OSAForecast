@@ -69,7 +69,7 @@ def threshold_for_budget(validation, manifest_path, timing, max_false_per_hour=1
     scores = validation.dropna(subset=["osa_target"])
     if scores.empty:
         raise ValueError("No scored validation windows for alert threshold.")
-    candidates = np.unique(np.r_[0.0, scores.osa_probability.to_numpy(), 1.0])
+    # Fixed-size validation-only grid bounds the full-cohort event search.\n    candidates = np.unique(np.r_[0.0,\n        np.quantile(scores.osa_probability.to_numpy(), np.linspace(0, 1, 65)),\n        1.0])
     cache = {}
     feasible = []
     for threshold in candidates:
