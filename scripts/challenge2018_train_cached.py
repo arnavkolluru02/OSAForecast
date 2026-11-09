@@ -4,11 +4,13 @@ Run after challenge2018_full.py publishes its manifest. No split is changed or
 chosen based on held-out performance.
 """
 from concurrent.futures import ProcessPoolExecutor, as_completed
+import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
 import sys
+import time
 
 import pandas as pd
 
@@ -71,5 +73,34 @@ def main():
     print(report["status"], OUTPUT / "report.json", flush=True)
 
 
-if __name__ == "__main__":
+def follow_import():
+    """Cache complete nights while the importer acquires later nights."""
+    CACHE.mkdir(parents=True, exist_ok=True)
+    submitted = {}
+    finished = set()
+    with ProcessPoolExecutor(max_workers=4) as pool:
+        while not MANIFEST.exists() or len(finished) < 994:
+            for path in MANIFEST.parent.glob("tr*.json"):
+                rid = path.stem
+                if rid in submitted:
+                    continue
+                try:
+                    entry = json.loads(path.read_text())
+                except json.JSONDecodeError:
+                    continue  # Importer is still publishing this metadata.
+                submitted[rid] = pool.submit(extract, entry)
+            for rid, future in submitted.items():
+                if future.done() and rid not in finished:
+                    future.result()  # Stop on a real extraction failure.
+                    finished.add(rid)
+                    if len(finished) % 25 == 0:
+                        print(f"Cached features for {len(finished)} nights", flush=True)
+            time.sleep(5)
     main()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--follow-import", action="store_true")
+    args = parser.parse_args()
+    follow_import() if args.follow_import else main()
