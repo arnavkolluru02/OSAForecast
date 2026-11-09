@@ -17,7 +17,8 @@ import wfdb
 
 BASE = "https://physionet-open.s3.amazonaws.com/challenge-2018/1.0.0"
 KINDS = {"resp_obstructiveapnea": "osa", "resp_centralapnea": "central_apnea",
-         "resp_mixedapnea": "other", "resp_hypopnea": "hypopnea"}
+         "resp_mixedapnea": "other", "resp_hypopnea": "hypopnea",
+         "resp_partialobstructive": "other"}
 ROOT = Path("private_data/challenge2018_full")
 RAW = ROOT / "raw"
 OUT = ROOT / "converted"
@@ -126,12 +127,20 @@ def main():
         return entry
 
     entries = {}
+    errors = {}
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = {pool.submit(process, rid): rid for rid in records}
         for i, future in enumerate(as_completed(futures), 1):
-            entry = future.result()
+            try:
+                entry = future.result()
+            except Exception as exc:
+                errors[futures[future]] = str(exc)
+                print(f"[{i}/994] FAILED {futures[future]}: {exc}", flush=True)
+                continue
             entries[entry["record_id"]] = entry
             print(f"[{i}/994] {entry['record_id']} {entry['split']} osa={entry['audit']['osa']}", flush=True)
+    if errors:
+        raise ValueError(f"{len(errors)} records failed: {errors}. Re-run to resume")
     (OUT / "manifest.json").write_text(json.dumps({"schema_version": 1,
         "synthetic": False, "records": [entries[rid] for rid in records]}, indent=2))
     print("Ready:", OUT / "manifest.json", flush=True)
