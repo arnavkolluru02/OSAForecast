@@ -2,7 +2,7 @@
 
 A research model testing whether five minutes of past **EEG + ECG** can forecast a new **obstructive sleep apnea onset 30–60 seconds ahead**. The primary model is histogram gradient boosting; ECG-only and feature ablations are comparisons.
 
-**Status (2026-11-09):** The synthetic demo and an exploratory 25-person UCDDB run exist. The latter warned about **0 of 105 eligible held-out onsets** at the prespecified example false-alert budget. **No Challenge 2018 retraining or independent external validation has been completed.** This is research software, not a clinical alert.
+**Status (2026-11-09):** A new exploratory run on the first 30 labeled Challenge 2018 nights has completed (18 train, 6 validation, 6 held-out test people). On 5,445 test windows, EEG+ECG average precision was **0.0446** versus **0.0953** for ECG-only; test prevalence was **0.0608**. At the validation-selected example budget of one false alert per hour, both warned about **0 of 338** eligible test onsets. The prior 25-person UCDDB run also remains exploratory. **No full-cohort or independent external validation has been completed.** This is research software, not a clinical alert.
 
 Plain-language results: [UCDDB pilot and full cohort](docs/UCDDB_PILOT.md). Datasets and their roles: [SOURCES.md](SOURCES.md). Full timing and evaluation method: [docs/FORECASTING.md](docs/FORECASTING.md).
 
@@ -38,7 +38,7 @@ The model uses only `[t-300,t)` as input and predicts a newly scored obstructive
 
 | Dataset | Teammate's use | Appropriate use for this exact forecast |
 |---|---|---|
-| PhysioNet/CinC Challenge 2018 | Main sleep cohort; apnea/hypopnea forecast and cardiac analyses | **Candidate next training cohort** after independently mapping event types, timestamps, EEG/ECG channels and quality. Not yet imported or trained here. |
+| PhysioNet/CinC Challenge 2018 | Main sleep cohort; apnea/hypopnea forecast and cardiac analyses | **Candidate next training cohort** after independently mapping event types, timestamps, EEG/ECG channels and quality. First 30 training nights imported and evaluated; full 994-night cohort remains untrained. |
 | MIT-BIH Polysomnographic Database (SLPDB) | External sleep ECG, QRS/beat tests | 30-second respiratory labels do not establish an exact onset 30–60 seconds ahead; useful for signal checks or a separately defined coarse target. |
 | MIT-BIH Arrhythmia; INCART | BeatNet training and external testing | Cardiac beat classification only; no appropriate synchronized EEG and obstructive onset target. |
 | MIT-BIH AF | AFNet | Atrial-fibrillation task only. |
@@ -56,6 +56,6 @@ See [SOURCES.md](SOURCES.md) for the direct dataset links. The teammate's `apnea
 - No zero-phase whole-record preprocessing, centered windows crossing the cutoff, or future-aware normalization.
 - Select alert threshold on validation people only; test people remain untouched. Report event recall, false alerts per scored hour, prevalence and uncertainty alongside window metrics.
 - Keep raw data and generated model files locally under ignored `private_data/` and `forecast_runs/`; do not commit patient recordings.
-- The historical UCDDB exploratory summary is available as [CSV](results/ucddb_exploratory_summary.csv). No Challenge 2018 accuracy number is claimed until its raw data are obtained and this distinct task is trained and tested.
+- The [Challenge 2018 exploratory CSV](results/challenge2018_30_exploratory.csv) and historical [UCDDB CSV](results/ucddb_exploratory_summary.csv) separate the two runs. The first 30 Challenge 2018 records are a convenience subset from one source, not an independent-site test.
 
-For the proposed next cohort and blockers, see [DATASET_PLAN.md](docs/DATASET_PLAN.md).
+To reproduce the 30-night run, install `wfdb`, run `python scripts/challenge2018_subset.py --n 30`, then `python -m sleepforecast train --manifest private_data/challenge2018/converted/manifest.json --out forecast_runs/challenge2018_30_exploratory`. See [DATASET_PLAN.md](docs/DATASET_PLAN.md) for expansion and validation.
